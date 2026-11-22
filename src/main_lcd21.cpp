@@ -384,40 +384,12 @@ void setup() {
 
     // 本画面を最初の 1 フレームまで描いてからバックライトを戻す（黒画面の一瞬を見せない）
     g_splash.onHide();
-#ifdef CM_ENABLE_CAN_SIM
-    // シミュレーターモード時は M面（新データページ）を起動
+    // M面のみ表示
     g_active = &g_data;
     g_active->onShow();
-#else
-    activatePage(g_cfg.dialStyle);
-#endif
     Serial.printf("dial style: %s\n", g_active->id());
     pump(150);
     fadeBacklight(0, target, kMainFadeInMs);
-
-    // タッチパネルでの C面 ⇔ M面 切り替え
-    lv_obj_add_flag(g_port.screen(), LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(
-        g_port.screen(),
-        [](lv_event_t* e) {
-            if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-            if (g_active == &g_data) {
-                // M面 → C面
-                g_active->onHide();
-                g_active = &g_lambda;
-                g_active->onShow();
-                Serial.printf("touch: C面 (%s)\n", g_active->id());
-            } else {
-                // C面 → M面
-                g_active->onHide();
-                g_active = &g_data;
-                g_active->onShow();
-                Serial.printf("touch: M面 (%s)\n", g_active->id());
-            }
-            g_active->onUpdate(g_store.snapshot(millis()), g_cfg);
-        },
-        LV_EVENT_CLICKED,
-        nullptr);
 
     g_uiReady = true;
     printUiReady();
@@ -456,18 +428,7 @@ void loop() {
         lv_mem_monitor(&mon);
         const uint32_t perFrameUs = s.frames ? (s.renderUs + s.flushUs) / s.frames : 0;
 
-        char diag[24];
-        const unsigned fps = (s.frames > 99) ? 99u : static_cast<unsigned>(s.frames);
-        const unsigned ms  = (perFrameUs / 1000 > 99) ? 99u : static_cast<unsigned>(perFrameUs / 1000);
-#ifdef CM_ENABLE_CAN_SIM
-        snprintf(diag, sizeof(diag), "%u fps  %u ms", fps, ms);
-#else
-        (void)ms;
-        const unsigned canFps =
-            static_cast<unsigned>(g_can.stats().framesPerSec > 9999 ? 9999 : g_can.stats().framesPerSec);
-        snprintf(diag, sizeof(diag), "%u fps  %u f/s", fps, canFps);
-#endif
-        g_active->setDiagText(diag);
+        // fps テキスト表示は削除（M面のみ表示のため不要）
 
         Serial.printf(
             "fps=%2u | per frame: render=%5u us flush=%5u us px=%6u (%u flush) | lvgl heap used=%u%% (max %u "

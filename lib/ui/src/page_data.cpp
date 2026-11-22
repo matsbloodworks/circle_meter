@@ -254,12 +254,11 @@ void PageData::onUpdate(const Snapshot& snap, const Config& cfg) {
 
     m_updateCounter++;
 
-    const bool updateFast = true;                  // 毎フレーム
     const bool update200ms = (m_updateCounter % 8) == 0;   // 200ms ごと（8フレーム = 200ms）
     const bool update500ms = (m_updateCounter % 20) == 0;  // 500ms ごと（20フレーム = 500ms）
 
-    // AFR表示（DSEG7）毎フレーム更新（リアルタイム必要）
-    if (updateFast) {
+    // AFR表示（DSEG7）200ms ごと更新
+    if (update200ms) {
         formatMain(buf, sizeof(buf), v, cfg);
         uint32_t afrColor = color::kText;
         float afr = 0.0f;
