@@ -17,6 +17,7 @@ public:
     void onUpdate(const Snapshot& snap, const Config& cfg) override;
     bool onEvent(InputEvent) override { return false; }
     void setDiagText(const char* text) override;
+    void setDistance(uint32_t odoM, uint32_t tripM);
 
 private:
     void setLabel(lv_obj_t* label, char* last, size_t size, const char* text);
@@ -78,6 +79,10 @@ private:
     lv_obj_t* m_topBar = nullptr;
     uint32_t m_blinkTimer = 0;
     bool m_blinkState = true;
+    uint32_t m_updateCounter = 0;
+
+    lv_obj_t* m_distLabel = nullptr;
+    char m_lastDist[32]{};
 };
 
 }  // namespace cm::ui

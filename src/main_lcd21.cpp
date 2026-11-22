@@ -16,6 +16,7 @@
 #include "config.h"
 #include "display_hal.h"
 #include "display_policy.h"
+#include "distance_meter.h"
 #include "lambda_sensor_state.h"
 #include "lvgl_port.h"
 #include "page_data.h"
@@ -68,6 +69,8 @@ void activatePage(uint8_t style) {
     g_active->onShow();
     g_active->onUpdate(g_store.snapshot(millis()), g_cfg);
 }
+
+DistanceMeter g_dist;
 
 #ifndef CM_ENABLE_CAN_SIM
 CanDriver g_can;
@@ -341,6 +344,14 @@ void setup() {
     g_data.onHide();
     g_splash.onShow();
 
+    // SWR-106: 走行距離の初期化
+#ifdef CM_ENABLE_CAN_SIM
+    g_dist.restore(123456000u, 123400u);  // ODO 123456 km / TRIP 123.4 km
+#else
+    g_dist.restore(0, 0);  // ODO 0 km / TRIP 0 km
+#endif
+    g_data.setDistance(g_dist.odoM(), g_dist.tripM());
+
     // SYS-18: スプラッシュ表示中も信号源は動いている
 #ifdef CM_ENABLE_CAN_SIM
     xTaskCreatePinnedToCore(simTask, "sim", 4096, nullptr, 10, nullptr, 0);
@@ -415,6 +426,7 @@ void setup() {
 void loop() {
     static uint32_t nextUiMs   = 0;
     static uint32_t nextStatMs = 1000;
+    static uint32_t g_distLastMs = 0;
 
     const uint32_t now = millis();
     if (static_cast<int32_t>(now - nextUiMs) >= 0) {
@@ -424,7 +436,14 @@ void loop() {
         if (static_cast<int32_t>(now - nextUiMs) >= 0) {
             nextUiMs = now + kUiPeriodMs;
         }
-        g_active->onUpdate(g_store.snapshot(now), g_cfg);
+        const Snapshot snap = g_store.snapshot(now);
+        // SWR-106: 車速を積算する（Lost の間は積算しない）
+        float speedKmh      = 0.0f;
+        const bool hasSpeed = snap.get(SignalId::VehicleSpeed, speedKmh);
+        g_dist.update(hasSpeed, speedKmh, g_distLastMs == 0 ? 0 : now - g_distLastMs);
+        g_distLastMs = now;
+        g_data.setDistance(g_dist.odoM(), g_dist.tripM());
+        g_active->onUpdate(snap, g_cfg);
     }
 
     handleDebugKeys();
