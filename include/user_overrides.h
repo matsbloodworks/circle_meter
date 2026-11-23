@@ -106,6 +106,23 @@ static_assert(USER_ODO_START_KM >= 0 && USER_ODO_START_KM <= 999999,
               "USER_ODO_START_KM は 0〜999999（km）で指定してください");
 #endif
 
+// SWR-110: M5Dial の HEAT ページを自動で出すしきい値（DOC-23 §8.4）
+#ifdef USER_HEAT_IAT_C
+static_assert(USER_HEAT_IAT_C >= 30 && USER_HEAT_IAT_C <= 90, "USER_HEAT_IAT_C は 30〜90（C）で指定してください");
+#endif
+#ifdef USER_HEAT_CLT_C
+static_assert(USER_HEAT_CLT_C >= 80 && USER_HEAT_CLT_C <= 130,
+              "USER_HEAT_CLT_C は 80〜130（C）で指定してください");
+#endif
+#ifdef USER_HEAT_FAN_S
+static_assert(USER_HEAT_FAN_S >= 10 && USER_HEAT_FAN_S <= 1800,
+              "USER_HEAT_FAN_S は 10〜1800（秒）で指定してください");
+#endif
+#ifdef USER_HEAT_BATT_V
+static_assert(USER_HEAT_BATT_V >= 10.0 && USER_HEAT_BATT_V <= 14.0,
+              "USER_HEAT_BATT_V は 10.0〜14.0（V）で指定してください");
+#endif
+
 // 色は 0xRRGGBB。theme.h が USER_COLOR_* を読む（DOC-23 §8.1）
 #define CM_USER_COLOR_OK(c) ((c) >= 0 && (c) <= 0xFFFFFF)
 #define CM_USER_COLOR_CHECK(name) \

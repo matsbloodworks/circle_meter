@@ -46,6 +46,30 @@ enum class SignalId : uint8_t {
     InjPulseMs,      ///< 燃料噴射のパルス幅 [ms]（BASE+5 Fueling の fuel_pulse）
     InjTiming,       ///< 燃料噴射のタイミング [deg]（BASE+13。ECU の Lua が送る）
     Tps,             ///< スロットル開度 [%]（2026-11-22 追加。Link G4X の TPS (Main): DOC-14 §3）
+    // SWR-107: ECU の Lua が BASE+14（UserMux）で送る ECU の計算結果（DOC-13 §3.9）。補正 % は増減の割合
+    FuelUsedL,       ///< 起動からの燃料消費量 [L]
+    FuelFlowLph,     ///< 燃料流量 [L/h]
+    TargetLambda,    ///< 目標 λ
+    Stft,            ///< 短期燃料補正 [%]
+    Dfco,            ///< 減速燃料カット中 = 1
+    IatFuelCorr,     ///< 吸気温補正 [%]
+    CltFuelCorr,     ///< 水温補正 [%]
+    BaroFuelCorr,    ///< 大気圧補正 [%]
+    AccelEnrichMs,   ///< 加速増量 [ms]
+    VePct,           ///< VE [%]
+    BaseFuelMg,      ///< 基本燃料量 [mg]
+    InjLagMs,        ///< 無効噴射時間 [ms]
+    BaseIgnAdv,      ///< 基本点火時期 [deg]
+    CltIgnAdj,       ///< 点火の水温補正 [deg]
+    KnockRetard,     ///< ノックリタード [deg]
+    IdleTargetRpm,   ///< 目標アイドル回転 [rpm]
+    IdleIgnAdj,      ///< アイドルの点火補正 [deg]
+    AfterStartCorr,  ///< 始動後増量 [%]
+    IdleAirAdd,      ///< 始動後のアイドル空気の上乗せ [%]
+    IatIgnAdj,       ///< 点火の吸気温補正 [deg]
+    // SWR-108: WBO DiagData の追加値（DOC-13 §3.10）
+    WboEsr,          ///< センサ内部抵抗 [ohm]
+    WboHeaterPct,    ///< ヒータ出力 [%]
     COUNT
 };
 

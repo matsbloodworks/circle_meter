@@ -1,0 +1,223 @@
+-- Fuel economy gauge + extra data for the add-on meter (M5Dial)
+-- Paste into rusEFI Console > Lua Scripting.
+-- Comments are ASCII only: the Console showed Japanese comments as "????".
+--
+-- The first half is the original fuel economy script (Lua gauges 1-3 unchanged).
+-- The second half sends values the ECU does not broadcast by itself.
+--
+-- Frame 1: ID = verboseCanBaseAddress + 12 (0x20C by default)
+--   byte0-1 : instant fuel economy, 0.1 km/L per bit, low byte first
+--   byte2-3 : average fuel economy, 0.1 km/L per bit, low byte first
+--   byte4   : ISCV duty, 0.5 % per bit
+--   byte5   : barometric pressure, 0.5 kPa per bit
+--   byte6   : ignition dwell, 0.05 ms per bit
+--   byte7   : marker 0xC1 (the meter ignores frames without it)
+-- Frame 2: ID = verboseCanBaseAddress + 13 (0x20D by default)
+--   byte0-1 : injection timing, 0.1 deg per bit, signed, low byte first
+--   byte7   : marker 0xC2
+-- Frame 3: ID = verboseCanBaseAddress + 14 (0x20E by default), see below.
+-- Must match lib/rusefi_can/include/rusefi_can_spec.h on the meter side.
+
+-- User settings
+local injectorFlowCc = 295
+local numCylinders = 4
+local updateRateHz = 10
+local canBus = 1          -- CAN bus the meter is on (1 or 2)
+local canId = 0x200 + 12  -- change 0x200 if verboseCanBaseAddress is not the default
+
+-- Internal state
+local totalFuelUsedL = 0
+local totalDistanceKm = 0
+setTickRate(updateRateHz)
+
+-- Convert a value to an integer 0..maxRaw (clamped)
+local function toRaw(value, scale, maxRaw)
+    local raw = math.floor(value / scale + 0.5)
+    if raw < 0 then raw = 0 end
+    if raw > maxRaw then raw = maxRaw end
+    return raw
+end
+
+-- ---------------------------------------------------------------------------
+-- Frame 3: ID = verboseCanBaseAddress + 14 (0x20E by default), multiplexed.
+-- ECU calculation results for the M5Dial pages (docs/13_ICD_rusefi_can.md 3.9).
+--   byte0   : index 0..6
+--   byte1-2 : value A, int16, low byte first
+--   byte3-4 : value B
+--   byte5-6 : value C
+--   byte7   : marker 0xC3
+-- 0x7FFF means "no value": the meter shows "--" for it.
+--
+-- Output names differ between rusEFI versions, so each value lists candidate
+-- names. The first one that returns a number is used and printed once to the
+-- Lua console ("meter: STFT <- name"). A value with no working name is given
+-- up after about 5 s and sent as "no value". Add the right name to the list
+-- if one of your values stays "--" on the meter.
+--
+-- kind "ratio": the ECU gives a factor (1.05); the meter wants +5.0 %.
+local NO_VALUE = 0x7FFF
+local GIVE_UP_TICKS = 50
+
+local muxSlots = {
+    -- index 0: fuel used / flow are computed above; target lambda from the ECU
+    {name = "TGT LAMBDA", scale = 0.0001, cand = {"targetLambda", "fuel_targetLambda"}},
+    -- index 1
+    {name = "STFT", scale = 0.1, cand = {"fuelPidCorrection1", "fuelPidCorrection0", "stftCorrection"}},
+    {name = "DFCO", scale = 1, cand = {"dfcoActive", "isDfcoActive", "m_isDfcoActive"}},
+    {name = "IAT CORR", scale = 0.1, kind = "ratio",
+     cand = {"running.intakeTemperatureCoefficient", "intakeTemperatureCoefficient", "iatCorrection"}},
+    -- index 2
+    {name = "CLT CORR", scale = 0.1, kind = "ratio",
+     cand = {"running.coolantTemperatureCoefficient", "coolantTemperatureCoefficient", "cltCorrection"}},
+    {name = "BARO CORR", scale = 0.1, kind = "ratio", cand = {"baroCorrection"}},
+    {name = "AE", scale = 0.01, cand = {"tpsAccelEnrich", "accelEnrichment"}},
+    -- index 3
+    {name = "VE", scale = 0.1, cand = {"veValue", "VE"}},
+    {name = "BASE FUEL", scale = 0.01, cand = {"running.baseFuel", "baseFuel"}},
+    {name = "LAG", scale = 0.01, cand = {"injectorLag", "m_deadtime"}},
+    -- index 4
+    {name = "BASE ADV", scale = 0.1, cand = {"baseIgnitionAdvance"}},
+    {name = "CLT ADJ", scale = 0.1, cand = {"cltTimingCorrection"}},
+    {name = "KNOCK RET", scale = 0.1, cand = {"knockRetard"}},
+    -- index 5 (value C is reserved)
+    {name = "IDLE TGT", scale = 1, cand = {"idleTargetRpm", "targetIdleRpm", "targetRpmByClt"}},
+    {name = "IDLE ADV", scale = 0.1, cand = {"timingPidCorrection", "idleTimingCorrection"}},
+    -- index 6
+    {name = "ASE", scale = 0.1, kind = "ratio",
+     cand = {"running.postCrankingFuelCorrection", "postCrankingFuelCorrection"}},
+    {name = "IDLE AIR+", scale = 0.1, cand = {"iacByTpsTaper", "idleCrankingTaper"}},
+    {name = "IAT ADJ", scale = 0.1, cand = {"timingIatCorrection"}},
+}
+
+-- Read one candidate. pcall: some versions raise an error for unknown names.
+local function tryOutput(name)
+    local ok, v = pcall(getOutput, name)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+
+-- Value of a slot, or nil. Remembers the name that worked.
+local function readSlot(slot)
+    if slot.found then
+        return tryOutput(slot.found)
+    end
+    if slot.gaveUp then return nil end
+    for _, name in ipairs(slot.cand) do
+        local v = tryOutput(name)
+        if v ~= nil then
+            slot.found = name
+            print("meter: " .. slot.name .. " <- " .. name)
+            return v
+        end
+    end
+    slot.tries = (slot.tries or 0) + 1
+    if slot.tries >= GIVE_UP_TICKS then
+        slot.gaveUp = true
+        print("meter: " .. slot.name .. " not found (shown as --)")
+    end
+    return nil
+end
+
+local function slotValue(i)
+    local slot = muxSlots[i]
+    local v = readSlot(slot)
+    if v == nil then return nil, slot.scale end
+    if slot.kind == "ratio" then v = (v - 1) * 100 end
+    return v, slot.scale
+end
+
+-- int16 as two bytes; nil -> NO_VALUE
+local function s16(value, scale)
+    local raw = NO_VALUE
+    if value ~= nil then
+        raw = math.floor(value / scale + 0.5)
+        if raw < -32768 then raw = -32768 end
+        if raw > 32766 then raw = 32766 end  -- 32767 is reserved for "no value"
+    end
+    if raw < 0 then raw = raw + 65536 end
+    return raw % 256, math.floor(raw / 256)
+end
+
+local function sendMuxFrame(index, a, sa, b, sb, c, sc)
+    local a0, a1 = s16(a, sa)
+    local b0, b1 = s16(b, sb)
+    local c0, c1 = s16(c, sc)
+    txCan(canBus, canId + 2, 0, {index, a0, a1, b0, b1, c0, c1, 0xC3})
+end
+
+function sendMux(fuelFlowLh)
+    local function v(i) return slotValue(i) end
+    local tl, tls = v(1)
+    sendMuxFrame(0, totalFuelUsedL, 0.01, fuelFlowLh, 0.1, tl, tls)
+    local a, sa = v(2); local b, sb = v(3); local c, sc = v(4)
+    sendMuxFrame(1, a, sa, b, sb, c, sc)
+    a, sa = v(5); b, sb = v(6); c, sc = v(7)
+    sendMuxFrame(2, a, sa, b, sb, c, sc)
+    a, sa = v(8); b, sb = v(9); c, sc = v(10)
+    sendMuxFrame(3, a, sa, b, sb, c, sc)
+    a, sa = v(11); b, sb = v(12); c, sc = v(13)
+    sendMuxFrame(4, a, sa, b, sb, c, sc)
+    a, sa = v(14); b, sb = v(15)
+    sendMuxFrame(5, a, sa, b, sb, nil, 1)
+    a, sa = v(16); b, sb = v(17); c, sc = v(18)
+    sendMuxFrame(6, a, sa, b, sb, c, sc)
+end
+
+function onTick()
+    local vss = getSensor("VehicleSpeed") or 0
+    local rpm = getSensor("Rpm") or 0
+    local duty = getOutput("injectorDutyCycle") or 0
+    local fuelFlowLh = (injectorFlowCc * numCylinders * (duty / 100) * 60) / 1000
+    local instantKml = 0
+    if vss > 2 then
+        if fuelFlowLh > 0 then
+            instantKml = vss / fuelFlowLh
+        else
+            instantKml = 99.9
+        end
+    end
+    local dt = 1 / updateRateHz
+    local fuelStepL = (fuelFlowLh / 3600) * dt
+    local distanceStepKm = (vss / 3600) * dt
+    if rpm > 100 then
+        totalFuelUsedL = totalFuelUsedL + fuelStepL
+        totalDistanceKm = totalDistanceKm + distanceStepKm
+    end
+    local averageKml = 0
+    if totalFuelUsedL > 0.001 then
+        averageKml = totalDistanceKm / totalFuelUsedL
+    end
+    setLuaGauge(1, instantKml)
+    setLuaGauge(2, averageKml)
+    setLuaGauge(3, totalFuelUsedL)
+
+    -- Added below: send to the meter
+    local idlePct = getOutput("currentIdlePosition") or 0
+    local baroKpa = getSensor("BarometricPressure") or 0
+    local dwellMs = getOutput("sparkDwell") or 0
+    local injTimingDeg = getOutput("injectionOffset") or 0
+
+    -- Fuel economy is capped at 99.9 km/L (same as the fuel-cut display)
+    local instRaw = toRaw(math.min(instantKml, 99.9), 0.1, 999)
+    local avgRaw = toRaw(math.min(averageKml, 99.9), 0.1, 999)
+
+    txCan(canBus, canId, 0, {
+        instRaw % 256, math.floor(instRaw / 256),
+        avgRaw % 256, math.floor(avgRaw / 256),
+        toRaw(idlePct, 0.5, 200),
+        toRaw(baroKpa, 0.5, 255),
+        toRaw(dwellMs, 0.05, 255),
+        0xC1
+    })
+
+    -- Negative timing is sent as value + 65536 (two's complement)
+    local timRaw = math.floor(injTimingDeg * 10 + 0.5)
+    if timRaw < -32768 then timRaw = -32768 end
+    if timRaw > 32767 then timRaw = 32767 end
+    if timRaw < 0 then timRaw = timRaw + 65536 end
+    txCan(canBus, canId + 1, 0, {
+        timRaw % 256, math.floor(timRaw / 256), 0, 0, 0, 0, 0, 0xC2
+    })
+
+    sendMux(fuelFlowLh)
+end

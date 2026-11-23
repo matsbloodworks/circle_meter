@@ -1,5 +1,5 @@
 // SWE.4 ユニット検証: 信号モデル（鮮度・単位換算・設定）
-// UT-05 〜 UT-09, UT-11 〜 UT-21, UT-23 〜 UT-25, UT-27, UT-28  (docs/30_test_strategy.md §2)
+// UT-05 〜 UT-09, UT-11 〜 UT-21, UT-23 〜 UT-25, UT-27, UT-28, UT-30  (docs/30_test_strategy.md §2)
 #include <unity.h>
 
 #include <atomic>
@@ -10,8 +10,10 @@
 #include <string>
 #include <thread>
 
+#include "auto_pager.h"
 #include "distance_meter.h"
 #include "drive_sim.h"
+#include "gauge_pages.h"
 #include "button_fsm.h"
 #include "config.h"
 #include "display_filter.h"
@@ -1212,6 +1214,256 @@ void test_UT28_seed_applied_only_when_changed() {
     TEST_ASSERT_TRUE(d.shouldSave());
 }
 
+// ---------------------------------------------------------------- UT-30
+// SWR-109 / SWR-110: M5Dial のページ巡回と自動表示（DOC-23 §8.3 / §8.4）
+namespace {
+constexpr uint32_t kSec = 1000;
+
+AutoPagerInput idleIn() {
+    AutoPagerInput in;
+    in.hasIat       = true;
+    in.iatC         = 30.0f;
+    in.hasClt       = true;
+    in.cltC         = 85.0f;
+    in.hasBatt      = true;
+    in.battV        = 14.0f;
+    in.hasWboStatus = true;
+    in.wboStatus    = 2;  // RunningClosedLoop
+    in.lambdaValid  = true;
+    return in;
+}
+
+AutoPagerInput runningIn() {
+    AutoPagerInput in = idleIn();
+    in.hasRpm         = true;
+    in.rpm            = 900.0f;
+    return in;
+}
+
+/// from から to まで 100 ms ごとに同じ入力で update する
+void runFor(AutoPager& p, uint32_t fromMs, uint32_t toMs, const AutoPagerInput& in) {
+    for (uint32_t t = fromMs; t <= toMs; t += 100) {
+        p.update(t, in);
+    }
+}
+}  // namespace
+
+void test_UT30_rotation_and_heat_unlock() {
+    AutoPager p;
+    PageId list[kPageCount];
+    TEST_ASSERT_EQUAL(8, static_cast<int>(p.rotation(list, kPageCount)));
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(list[0]));
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::IdleCtrl), static_cast<int>(list[5]));
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(list[6]));
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Lambda), static_cast<int>(list[7]));
+    TEST_ASSERT_EQUAL(-1, p.rotationIndex(PageId::Start));
+    TEST_ASSERT_EQUAL(-1, p.rotationIndex(PageId::Heat));
+
+    // ダイヤルで巡回（端は反対側へつながる）
+    runFor(p, 0, 0, idleIn());
+    p.onDial(-1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Lambda), static_cast<int>(p.page()));
+    p.onDial(2);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::ClosedLoop), static_cast<int>(p.page()));
+
+    // HEAT が一度出たら巡回に入る（WBO の手前）
+    AutoPagerInput hot = idleIn();
+    hot.iatC           = 55.0f;
+    runFor(p, 100, 10 * kSec + 100, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+    TEST_ASSERT_TRUE(p.heatUnlocked());
+    TEST_ASSERT_EQUAL(9, static_cast<int>(p.rotation(list, kPageCount)));
+    TEST_ASSERT_EQUAL(6, p.rotationIndex(PageId::Heat));
+}
+
+void test_UT30_start_page_for_60s() {
+    AutoPager p;
+    runFor(p, 0, 0, idleIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+    runFor(p, 1 * kSec, 60 * kSec, runningIn());  // 1 s で始動
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Start), static_cast<int>(p.page()));
+    TEST_ASSERT_TRUE(p.autoShown());
+    TEST_ASSERT_EQUAL_UINT32(59 * kSec, p.sinceStartMs(60 * kSec));
+    runFor(p, 60 * kSec + 100, 61 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+
+    // エンストして再始動すれば、また 60 秒出る
+    runFor(p, 62 * kSec, 63 * kSec, idleIn());
+    TEST_ASSERT_FALSE(p.running());
+    runFor(p, 64 * kSec, 65 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Start), static_cast<int>(p.page()));
+}
+
+void test_UT30_dial_cancels_start() {
+    AutoPager p;
+    runFor(p, 0, 10 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Start), static_cast<int>(p.page()));
+    // START は巡回に入っていないので、自動表示の前のページ（FUEL USE）から 1 つ進む
+    p.onDial(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::ClosedLoop), static_cast<int>(p.page()));
+    runFor(p, 10 * kSec + 100, 30 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::ClosedLoop), static_cast<int>(p.page()));
+}
+
+void test_UT30_wbo_fault_overrides_start() {
+    AutoPager p;
+    AutoPagerInput fault = runningIn();
+    fault.wboStatus      = 4;  // SensorOverheat
+    runFor(p, 0, 5 * kSec, fault);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+    runFor(p, 5 * kSec + 100, 6 * kSec, runningIn());  // 故障が消えたら START に戻る
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Start), static_cast<int>(p.page()));
+}
+
+void test_UT30_lambda_invalid_shows_wbo() {
+    AutoPager p;
+    runFor(p, 0, 61 * kSec, runningIn());  // START が終わるまで回す
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+
+    // 加熱中（Warmup）の無効は数えない
+    AutoPagerInput warm = runningIn();
+    warm.lambdaValid    = false;
+    warm.wboStatus      = 1;
+    runFor(p, 61 * kSec + 100, 90 * kSec, warm);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+
+    // 加熱中でない無効が 10 秒続くと WBO
+    AutoPagerInput bad = runningIn();
+    bad.lambdaValid    = false;
+    runFor(p, 90 * kSec + 100, 99 * kSec, bad);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+    runFor(p, 99 * kSec + 100, 100 * kSec + 100, bad);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+
+    // 有効が 10 秒続くまで出したまま
+    runFor(p, 101 * kSec, 110 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+    runFor(p, 110 * kSec + 100, 111 * kSec, runningIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+}
+
+void test_UT30_heat_conditions_and_hold() {
+    AutoPager p;
+    runFor(p, 0, 0, idleIn());
+    p.onDial(2);  // CORR を見ている
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Corr), static_cast<int>(p.page()));
+
+    // 水温 100 C が 10 秒続いて HEAT
+    AutoPagerInput hot = idleIn();
+    hot.cltC           = 101.0f;
+    runFor(p, 100, 9 * kSec, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Corr), static_cast<int>(p.page()));
+    runFor(p, 9 * kSec + 100, 10 * kSec + 100, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+
+    // 98 C（戻る値より上）では平常に戻らない
+    AutoPagerInput warm = idleIn();
+    warm.cltC           = 98.0f;
+    runFor(p, 11 * kSec, 60 * kSec, warm);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+
+    // 平常に戻って（最後に高かったのは 60 s）30 秒で、前に見ていたページへ戻る
+    runFor(p, 61 * kSec, 89 * kSec + 900, idleIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+    runFor(p, 91 * kSec, 92 * kSec, idleIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Corr), static_cast<int>(p.page()));
+}
+
+void test_UT30_heat_fan_and_battery() {
+    // ファン ON が 180 秒
+    AutoPager p;
+    AutoPagerInput fan = idleIn();
+    fan.fanOn          = true;
+    runFor(p, 0, 179 * kSec, fan);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(p.page()));
+    runFor(p, 179 * kSec + 100, 180 * kSec + 100, fan);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+
+    // 回転中の電圧低下 5 秒。START の 60 秒が優先で、その後に HEAT
+    AutoPager q;
+    AutoPagerInput low = runningIn();
+    low.battV          = 12.0f;
+    runFor(q, 0, 30 * kSec, low);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Start), static_cast<int>(q.page()));
+    runFor(q, 30 * kSec + 100, 61 * kSec, low);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(q.page()));
+
+    // 停止中の電圧低下では出ない
+    AutoPager r;
+    AutoPagerInput off = idleIn();
+    off.battV          = 12.0f;
+    runFor(r, 0, 20 * kSec, off);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::FuelUse), static_cast<int>(r.page()));
+}
+
+void test_UT30_dial_cancels_heat_until_normal() {
+    AutoPager p;
+    AutoPagerInput hot = idleIn();
+    hot.iatC           = 55.0f;
+    runFor(p, 0, 11 * kSec, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+
+    // 回すと取り消し。HEAT は巡回に入ったので、HEAT から 1 つ進んで WBO
+    p.onDial(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+    runFor(p, 11 * kSec + 100, 40 * kSec, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+
+    // 平常に戻っても保持時間の間は出ない
+    runFor(p, 41 * kSec, 60 * kSec, idleIn());
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Wbo), static_cast<int>(p.page()));
+    // 平常に戻りきった（41 s から 30 s）あとに再び成立すれば出る
+    runFor(p, 60 * kSec + 100, 72 * kSec, idleIn());
+    runFor(p, 72 * kSec + 100, 83 * kSec, hot);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+
+    // ダイヤルで HEAT を選べる
+    p.onDial(1);  // 取り消して WBO へ
+    p.onDial(-1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PageId::Heat), static_cast<int>(p.page()));
+    TEST_ASSERT_FALSE(p.autoShown());
+}
+
+void test_UT30_gauge_value_formats() {
+    SignalStore st;
+    st.update(SignalId::Dfco, 1.0f, 1000);
+    st.update(SignalId::WboStatus, 1.0f, 1000);
+    st.update(SignalId::TargetLambda, 1.0f, 1000);
+    st.update(SignalId::StatusFlags, static_cast<float>(status_bit::kFan1), 1000);
+    const Snapshot s = st.snapshot(1100);
+    char buf[16];
+    GaugeContext ctx;
+    ctx.stoich = 14.7f;
+
+    const GaugePage& cl = gaugePage(PageId::ClosedLoop);
+    GaugeValue v        = formatGaugeValue(buf, sizeof(buf), s, cl.items[3], ctx);  // DFCO
+    TEST_ASSERT_TRUE(v.isText);
+    TEST_ASSERT_EQUAL_STRING("ON", buf);
+    formatGaugeValue(buf, sizeof(buf), s, cl.items[0], ctx);  // TGT
+    TEST_ASSERT_EQUAL_STRING("14.7", buf);
+    TEST_ASSERT_EQUAL_STRING("AFR", gaugeUnit(cl.items[0], ctx));
+    ctx.showAfr = false;
+    formatGaugeValue(buf, sizeof(buf), s, cl.items[0], ctx);
+    TEST_ASSERT_EQUAL_STRING("1.000", buf);
+    v = formatGaugeValue(buf, sizeof(buf), s, cl.items[2], ctx);  // STFT は届いていない
+    TEST_ASSERT_FALSE(v.has);
+    TEST_ASSERT_EQUAL_STRING("--", buf);
+
+    formatGaugeValue(buf, sizeof(buf), s, gaugePage(PageId::Wbo).items[0], ctx);
+    TEST_ASSERT_EQUAL_STRING("WARM", buf);
+    formatGaugeValue(buf, sizeof(buf), s, gaugePage(PageId::Heat).items[1], ctx);  // FAN
+    TEST_ASSERT_EQUAL_STRING("ON", buf);
+
+    // SINCE は回転中だけ
+    const GaugeItem& since = gaugePage(PageId::Start).items[0];
+    v                      = formatGaugeValue(buf, sizeof(buf), s, since, ctx);
+    TEST_ASSERT_FALSE(v.has);
+    ctx.running     = true;
+    ctx.sinceStartS = 42;
+    formatGaugeValue(buf, sizeof(buf), s, since, ctx);
+    TEST_ASSERT_EQUAL_STRING("42", buf);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_UT05_zone_boundaries_exact);
@@ -1288,5 +1540,14 @@ int main(int, char**) {
     RUN_TEST(test_UT28_large_odo_keeps_small_steps);
     RUN_TEST(test_UT28_trip_reset_and_save_rules);
     RUN_TEST(test_UT28_seed_applied_only_when_changed);
+    RUN_TEST(test_UT30_rotation_and_heat_unlock);
+    RUN_TEST(test_UT30_start_page_for_60s);
+    RUN_TEST(test_UT30_dial_cancels_start);
+    RUN_TEST(test_UT30_wbo_fault_overrides_start);
+    RUN_TEST(test_UT30_lambda_invalid_shows_wbo);
+    RUN_TEST(test_UT30_heat_conditions_and_hold);
+    RUN_TEST(test_UT30_heat_fan_and_battery);
+    RUN_TEST(test_UT30_dial_cancels_heat_until_normal);
+    RUN_TEST(test_UT30_gauge_value_formats);
     return UNITY_END();
 }

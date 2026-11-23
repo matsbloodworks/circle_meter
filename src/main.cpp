@@ -13,6 +13,7 @@
 
 #include <atomic>
 
+#include "auto_pager.h"
 #include "cm_vlw_fonts.h"
 #include "config.h"
 #include "display_filter.h"
@@ -61,12 +62,31 @@ CanDriver g_can;
 M5Canvas g_canvas(&M5Dial.Display);
 bool g_canvasReady = false;
 
-// ページ: 0..kGaugePageCount-1 が数値を並べるページ（gauge_pages.h）、最後が元からある λ のページ。
-// ダイヤルを回して切り替える。起動時は 1 つ目の数値ページ
-constexpr int kLambdaPage = kGaugePageCount;
-constexpr int kPageCount  = kGaugePageCount + 1;
+// ページ（SWR-109 / SWR-110）: ダイヤルで巡回するページと、場面に合わせた自動表示を AutoPager が決める。
+// 起動時は FUEL USE
 constexpr int kEncoderCountsPerClick = 4;  // M5Dial のダイヤルは 1 クリックで 4 カウント進む
-int g_page = 0;
+
+/// HEAT のしきい値を user_config.h の USER_HEAT_* で上書きする（DOC-23 §8.4。範囲は user_overrides.h で検査）
+AutoPagerConfig autoPagerConfigFromBuild() {
+    AutoPagerConfig c;
+#ifdef USER_HEAT_IAT_C
+    c.heatIatOnC  = static_cast<float>(USER_HEAT_IAT_C);
+    c.heatIatOffC = c.heatIatOnC - 5.0f;
+#endif
+#ifdef USER_HEAT_CLT_C
+    c.heatCltOnC  = static_cast<float>(USER_HEAT_CLT_C);
+    c.heatCltOffC = c.heatCltOnC - 3.0f;
+#endif
+#ifdef USER_HEAT_FAN_S
+    c.heatFanMs = static_cast<uint32_t>(USER_HEAT_FAN_S) * 1000u;
+#endif
+#ifdef USER_HEAT_BATT_V
+    c.heatBattOnV  = static_cast<float>(USER_HEAT_BATT_V);
+    c.heatBattOffV = c.heatBattOnV + 0.3f;
+#endif
+    return c;
+}
+AutoPager g_pager(autoPagerConfigFromBuild());
 
 // 数値ページのフォント（tools/make_vlw_font.py が生成。数字 = DSEG7、それ以外 = Orbitron）。
 // 起動時に 1 回だけ読み込む。読み込めなければ内蔵フォントで描く
@@ -161,6 +181,29 @@ void simTask(void*) {
         g_store.update(SignalId::FuelEcoAvg, 12.3f, now);
         g_store.update(SignalId::InjPulseMs, 1.8f + 10.0f * k, now);
         g_store.update(SignalId::InjTiming, -360.0f + 120.0f * k, now);
+        // ECU の計算結果（SWR-107）。ページの見た目を確かめるための値
+        g_store.update(SignalId::FuelUsedL, 1.23f + 0.5f * k, now);
+        g_store.update(SignalId::FuelFlowLph, 1.5f + 30.0f * k, now);
+        g_store.update(SignalId::TargetLambda, 1.0f - 0.15f * k, now);
+        g_store.update(SignalId::Stft, -3.0f + 6.0f * k, now);
+        g_store.update(SignalId::Dfco, (k < 0.1f) ? 1.0f : 0.0f, now);
+        g_store.update(SignalId::IatFuelCorr, -2.0f * k, now);
+        g_store.update(SignalId::CltFuelCorr, 4.0f, now);
+        g_store.update(SignalId::BaroFuelCorr, 0.3f, now);
+        g_store.update(SignalId::AccelEnrichMs, 0.8f * k, now);
+        g_store.update(SignalId::VePct, 45.0f + 50.0f * k, now);
+        g_store.update(SignalId::BaseFuelMg, 8.0f + 40.0f * k, now);
+        g_store.update(SignalId::InjLagMs, 0.98f, now);
+        g_store.update(SignalId::BaseIgnAdv, 10.0f + 25.0f * k, now);
+        g_store.update(SignalId::CltIgnAdj, 0.0f, now);
+        g_store.update(SignalId::KnockRetard, 0.0f, now);
+        g_store.update(SignalId::IdleTargetRpm, 900.0f, now);
+        g_store.update(SignalId::IdleIgnAdj, 2.0f - 4.0f * k, now);
+        g_store.update(SignalId::AfterStartCorr, 12.0f * (1.0f - k), now);
+        g_store.update(SignalId::IdleAirAdd, 8.0f * (1.0f - k), now);
+        g_store.update(SignalId::IatIgnAdj, -1.5f * k, now);
+        g_store.update(SignalId::WboEsr, 300.0f, now);
+        g_store.update(SignalId::WboHeaterPct, 45.0f, now);
     }
 }
 #endif
@@ -353,15 +396,22 @@ uint32_t egtColorHex(const DisplayValues& v) {
 void drawPageDots(LovyanGFX& d) {
     constexpr int kDotY     = 224;
     constexpr int kDotPitch = 12;
-    const int x0            = kCx - kDotPitch * (kPageCount - 1) / 2;
-    for (int i = 0; i < kPageCount; ++i) {
-        d.fillCircle(x0 + i * kDotPitch, kDotY, (i == g_page) ? 3 : 2,
-                     c565((i == g_page) ? color::kText : color::kTrack));
+    // 自動表示でだけ出るページ（START、解禁前の HEAT）では点を出さない（DOC-23 §8.3）
+    const int current = g_pager.rotationIndex(g_pager.page());
+    if (current < 0) {
+        return;
+    }
+    PageId list[kPageCount];
+    const int count = static_cast<int>(g_pager.rotation(list, kPageCount));
+    const int x0    = kCx - kDotPitch * (count - 1) / 2;
+    for (int i = 0; i < count; ++i) {
+        d.fillCircle(x0 + i * kDotPitch, kDotY, (i == current) ? 3 : 2,
+                     c565((i == current) ? color::kText : color::kTrack));
     }
 }
 
 /// 数値を並べるページ（gauge_pages.h の 1 ページ分）
-void drawGaugePage(const Snapshot& snap, const GaugePage& page) {
+void drawGaugePage(const Snapshot& snap, const GaugePage& page, uint32_t nowMs) {
     LovyanGFX& d =
         g_canvasReady ? static_cast<LovyanGFX&>(g_canvas) : static_cast<LovyanGFX&>(M5Dial.Display);
     const uint16_t bg = c565(color::kBg);
@@ -390,6 +440,9 @@ void drawGaugePage(const Snapshot& snap, const GaugePage& page) {
     constexpr int kUnitDy      = 22;   // 同、単位のずれ
     constexpr int kTopValueY   = 82;   // 上段の値の中心
     constexpr int kBotValueY   = 162;  // 下段の値の中心
+    constexpr float kTextValueSize = 1.6f;  // 文字の値の倍率（ラベル 13 px -> 約 21 px）
+    // START ページの「始動からの秒数」は本機が回転数から求める（ストアの書き手は CAN タスクだけなので入れない）
+    const GaugeContext ctx{g_cfg.showAfr, g_cfg.stoich, g_pager.running(), g_pager.sinceStartMs(nowMs) / 1000u};
 
     // 区切りの十字線（見出しと下端の点に重ならない範囲だけ引く）
     const uint16_t lineColor = c565(color::kTrack);
@@ -404,19 +457,20 @@ void drawGaugePage(const Snapshot& snap, const GaugePage& page) {
         const int x           = kCx + ((i % 2 == 0) ? -kCellDx : kCellDx);
         const int y           = (i < 2) ? kTopValueY : kBotValueY;
 
-        const bool has   = formatGaugeValue(buf, sizeof(buf), snap, item);
-        const bool stale = has && snap.freshnessOf(item.id) != Freshness::Fresh;
-        const uint16_t valueColor = c565((!has || stale) ? color::kDisabled : color::kText);
+        const GaugeValue gv = formatGaugeValue(buf, sizeof(buf), snap, item, ctx);
+        const bool stale    = gv.has && snap.freshnessOf(item.id) != Freshness::Fresh;
+        const uint16_t valueColor = c565((!gv.has || stale) ? color::kDisabled : color::kText);
 
         d.setTextDatum(middle_center);
         d.setFont(labelFont);
         d.setTextSize(1);
         d.setTextColor(c565(color::kTextSub), bg);
         d.drawString(item.label, x, y + kLabelDy);
-        d.drawString(item.unit, x, y + kUnitDy);
+        d.drawString(gaugeUnit(item, ctx), x, y + kUnitDy);
 
-        d.setFont(valueFont);
-        d.setTextSize(valueSize);
+        // 文字の値（ON / OFF、WBO の状態）は DSEG7 に字形が無いので、ラベルの書体を大きくして描く
+        d.setFont(gv.isText ? labelFont : valueFont);
+        d.setTextSize(gv.isText ? kTextValueSize : valueSize);
         d.setTextColor(valueColor, bg);
         d.drawString(buf, x, y);
     }
@@ -504,17 +558,21 @@ void drawMainScreen(const DisplayValues& v) {
 /// 現在のページを描く。λ の表示フィルタは、別のページを出している間も毎フレーム更新しておく
 /// （戻ったときに古い平滑値から始まらないようにする）
 void drawCurrentPage(uint32_t nowMs) {
-    const Snapshot snap    = g_store.snapshot(nowMs);
+    // SWR-110: 場面に合わせて出すページを決める
+    const Snapshot snap = g_store.snapshot(nowMs);
+    g_pager.update(nowMs, autoPagerInputFrom(snap));
+
     const DisplayValues dv = g_filter.update(snap, g_cfg);
-    if (g_page == kLambdaPage) {
+    const PageId page      = g_pager.page();
+    if (page == PageId::Lambda) {
         drawMainScreen(dv);
     } else {
-        drawGaugePage(snap, kGaugePages[g_page]);
+        drawGaugePage(snap, gaugePage(page), nowMs);
     }
 }
 
-void changePage(int delta) {
-    g_page = wrapPage(g_page, delta, kPageCount);
+const char* pageName(PageId page) {
+    return (page == PageId::Lambda) ? "LAMBDA" : gaugePage(page).title;
 }
 
 // ---------------------------------------------------------------- シリアル
@@ -557,8 +615,10 @@ void handleSerialKeys() {
             Serial.printf("display: %s\n", g_cfg.showAfr ? "AFR" : "LAMBDA");
         } else if (c == 'p') {
             // ダイヤルを 1 クリック回したのと同じ（PC からの確認用）
-            changePage(1);
-            Serial.printf("page: %d/%d\n", g_page + 1, kPageCount);
+            g_pager.onDial(1);
+            PageId list[kPageCount];
+            Serial.printf("page: %d/%u %s\n", g_pager.rotationIndex(g_pager.page()) + 1,
+                          static_cast<unsigned>(g_pager.rotation(list, kPageCount)), pageName(g_pager.page()));
         }
 #ifdef CM_ENABLE_CAN_SIM
         else if (c == 'h') {
@@ -674,11 +734,11 @@ void loop() {
     const long clicks   = (M5Dial.Encoder.read() - encBase) / kEncoderCountsPerClick;
     if (clicks != 0) {
         encBase += clicks * kEncoderCountsPerClick;
-        changePage(static_cast<int>(clicks));
+        g_pager.onDial(static_cast<int>(clicks));
     }
 
     // SYS-31: ボタン短押しで AFR / λ 表示を切り替える（λ のページを出しているときだけ）
-    if (M5Dial.BtnA.wasClicked() && g_page == kLambdaPage) {
+    if (M5Dial.BtnA.wasClicked() && g_pager.page() == PageId::Lambda) {
         g_cfg.showAfr = !g_cfg.showAfr;
     }
 

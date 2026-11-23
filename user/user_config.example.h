@@ -103,4 +103,12 @@
 // 同じ値のまま書き込み直しても積算した距離は消えない（SWR-106）
 // #define USER_ODO_START_KM 123456
 
+// M5Dial の HEAT ページを自動で出すしきい値（docs/23_HMI_design.md §8.4）
+//   吸気温（C）が 10 秒続けてこれ以上 / 水温（C）が 10 秒続けてこれ以上 /
+//   ファンがこの秒数回りっぱなし / エンジン回転中に電圧（V）が 5 秒続けてこれ未満
+// #define USER_HEAT_IAT_C  50
+// #define USER_HEAT_CLT_C  100
+// #define USER_HEAT_FAN_S  180
+// #define USER_HEAT_BATT_V 12.5
+
 // 起動ロゴは user フォルダに logo.png を置いて変換します（docs/user/06_logo.md）

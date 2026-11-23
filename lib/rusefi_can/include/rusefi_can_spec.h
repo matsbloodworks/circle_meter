@@ -36,8 +36,33 @@ enum FrameOffset : uint8_t {
     // 追加データを送るのに使う。受信フィルタは BASE+0..BASE+15 を通すので、ドライバの変更は要らない。
     kOffUserExtra  = 12,  // BASE+12 ★燃費・ISCV・大気圧・dwell
     kOffUserExtra2 = 13,  // BASE+13 ★噴射タイミング（BASE+12 に入りきらない分）
-    kOffCount      = 14
+    kOffUserMux    = 14,  // BASE+14 ★ECU の計算結果（多重化。SWR-107 / DOC-13 §3.9）
+    kOffCount      = 15
 };
+
+// ---------------------------------------------------------------- BASE+14 UserMux（Lua が送る。SWR-107）
+//   byte0    番号 0..kUserMuxIndexCount-1
+//   byte1-2  値 A  int16 LE
+//   byte3-4  値 B  int16 LE
+//   byte5-6  値 C  int16 LE
+//   byte7    識別子 kUserMuxMagic
+// 生値 kUserMuxNoValue は「値なし」（ECU の出力名が無い）。ストアへ入れない
+constexpr uint8_t kUserMuxMagic       = 0xC3;
+constexpr uint8_t kUserMuxOffIndex    = 0;
+constexpr uint8_t kUserMuxOffValueA   = 1;
+constexpr uint8_t kUserMuxValuesPer   = 3;
+constexpr uint8_t kUserMuxIndexCount  = 7;
+constexpr int16_t kUserMuxNoValue     = 0x7FFF;
+// 係数（DOC-13 §3.9 の表と同じ並び）
+constexpr float kMuxFuelUsedScaleL    = 0.01f;
+constexpr float kMuxFuelFlowScaleLph  = 0.1f;
+constexpr float kMuxLambdaScale       = 0.0001f;
+constexpr float kMuxPctScale          = 0.1f;    // 補正 %・VE %
+constexpr float kMuxFlagScale         = 1.0f;    // DFCO
+constexpr float kMuxMsScale           = 0.01f;   // 加速増量・無効噴射時間
+constexpr float kMuxMgScale           = 0.01f;   // 基本燃料量
+constexpr float kMuxDegScale          = 0.1f;    // 点火時期・補正
+constexpr float kMuxRpmScale          = 1.0f;    // 目標アイドル回転
 
 // ---------------------------------------------------------------- BASE+13 追加データ 2（Lua が送る）
 //   byte0-1  噴射タイミング  int16 LE, 0.1 deg/LSB
@@ -101,6 +126,10 @@ constexpr uint8_t kWboOffValid    = 1;      ///< StandardData の Valid
 constexpr uint8_t kWboOffLambda   = 2;      ///< StandardData の Lambda（uint16 LE, kLambdaScale）
 constexpr uint8_t kWboOffTempC    = 4;      ///< StandardData の TemperatureC
 constexpr uint8_t kWboOffStatus   = 5;      ///< DiagData の Status
+constexpr uint8_t kWboOffEsr      = 0;      ///< DiagData の Esr（uint16 LE, 1 ohm/LSB。SWR-108）
+constexpr uint8_t kWboOffHeater   = 6;      ///< DiagData の HeaterDuty（uint8, 1/255）
+constexpr float kWboEsrScaleOhm   = 1.0f;
+constexpr float kWboHeaterScalePct = 100.0f / 255.0f;
 
 /// rusEFI WBO の状態（wbo::Status と同じ値）
 enum class WboStatus : uint8_t {

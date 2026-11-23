@@ -1,5 +1,5 @@
 // SWE.4 ユニット検証: rusEFI CAN デコーダ
-// UT-01, UT-02, UT-03, UT-04, UT-10  (docs/30_test_strategy.md §2)
+// UT-01, UT-02, UT-03, UT-04, UT-10, UT-22, UT-29  (docs/30_test_strategy.md §2)
 #include <unity.h>
 
 #include "rusefi_decoder.h"
@@ -69,7 +69,8 @@ void test_UT01_out_of_range_id_rejected() {
     TEST_ASSERT_TRUE(decodeFrame(0x20B, d, 8, kBase).accepted);   // 上端 (BASE+11)
     TEST_ASSERT_FALSE(decodeFrame(0x20C, d, 8, kBase).accepted);  // BASE+12 は識別子が無ければ受理しない
     TEST_ASSERT_FALSE(decodeFrame(0x20D, d, 8, kBase).accepted);  // BASE+13 も識別子が無ければ受理しない
-    TEST_ASSERT_FALSE(decodeFrame(0x20E, d, 8, kBase).accepted);  // 上端の 1 つ上
+    TEST_ASSERT_FALSE(decodeFrame(0x20E, d, 8, kBase).accepted);  // BASE+14 も識別子が無ければ受理しない
+    TEST_ASSERT_FALSE(decodeFrame(0x20F, d, 8, kBase).accepted);  // 上端の 1 つ上
     TEST_ASSERT_FALSE(decodeFrame(0x7E8, d, 8, kBase).accepted);  // OBD-II 応答は無視
 }
 
@@ -412,8 +413,124 @@ void test_UT22_fueling3_reports_lambda_validity() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, v);
 }
 
+// ---------------------------------------------------------------- UT-29
+// SWR-107: BASE+14 UserMux（DOC-13 §3.9）
+namespace {
+void muxFrame(uint8_t* d, uint8_t index, int16_t a, int16_t b, int16_t c) {
+    d[0] = index;
+    d[1] = static_cast<uint8_t>(a & 0xFF);
+    d[2] = static_cast<uint8_t>((a >> 8) & 0xFF);
+    d[3] = static_cast<uint8_t>(b & 0xFF);
+    d[4] = static_cast<uint8_t>((b >> 8) & 0xFF);
+    d[5] = static_cast<uint8_t>(c & 0xFF);
+    d[6] = static_cast<uint8_t>((c >> 8) & 0xFF);
+    d[7] = kUserMuxMagic;
+}
+}  // namespace
+
+void test_UT29_user_mux_values() {
+    uint8_t d[8];
+    float v = 0.0f;
+
+    muxFrame(d, 0, 123, 456, 9500);  // 1.23 L / 45.6 L/h / λ 0.95
+    DecodeResult r = decodeFrame(kBase + kOffUserMux, d, 8, kBase);
+    TEST_ASSERT_TRUE(r.accepted);
+    TEST_ASSERT_EQUAL_UINT8(3, r.count);
+    TEST_ASSERT_TRUE(find(r, SignalId::FuelUsedL, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.23f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::FuelFlowLph, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 45.6f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::TargetLambda, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.95f, v);
+
+    muxFrame(d, 1, -35, 1, 52);  // STFT -3.5 % / DFCO / 吸気温補正 5.2 %
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(find(r, SignalId::Stft, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -3.5f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::Dfco, v));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::IatFuelCorr, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 5.2f, v);
+
+    muxFrame(d, 2, 40, -3, 85);  // 水温補正 4.0 % / 大気圧補正 -0.3 % / 加速増量 0.85 ms
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(find(r, SignalId::AccelEnrichMs, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.85f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::BaroFuelCorr, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -0.3f, v);
+
+    muxFrame(d, 3, 853, 1234, 98);  // VE 85.3 % / 12.34 mg / 0.98 ms
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(find(r, SignalId::VePct, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 85.3f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::BaseFuelMg, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 12.34f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::InjLagMs, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.98f, v);
+
+    muxFrame(d, 4, 255, -20, 15);  // 25.5 / -2.0 / 1.5 deg
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(find(r, SignalId::CltIgnAdj, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -2.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::KnockRetard, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.5f, v);
+
+    muxFrame(d, 5, 900, -15, kUserMuxNoValue);  // 値 C は予約
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_EQUAL_UINT8(2, r.count);
+    TEST_ASSERT_TRUE(find(r, SignalId::IdleTargetRpm, v));
+    TEST_ASSERT_EQUAL_FLOAT(900.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::IdleIgnAdj, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -1.5f, v);
+
+    muxFrame(d, 6, 120, 80, -12);
+    r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(find(r, SignalId::AfterStartCorr, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 12.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::IdleAirAdd, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 8.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::IatIgnAdj, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -1.2f, v);
+}
+
+void test_UT29_user_mux_no_value_and_rejects() {
+    uint8_t d[8];
+    float v = 0.0f;
+    // 0x7FFF は「値なし」。その信号だけ出さない（作った値を入れない: RSK-01）
+    muxFrame(d, 1, kUserMuxNoValue, 0, kUserMuxNoValue);
+    DecodeResult r = decodeFrame(0x20E, d, 8, kBase);
+    TEST_ASSERT_TRUE(r.accepted);
+    TEST_ASSERT_EQUAL_UINT8(1, r.count);
+    TEST_ASSERT_FALSE(find(r, SignalId::Stft, v));
+    TEST_ASSERT_TRUE(find(r, SignalId::Dfco, v));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, v);
+
+    muxFrame(d, kUserMuxIndexCount, 1, 2, 3);  // 知らない番号
+    TEST_ASSERT_FALSE(decodeFrame(0x20E, d, 8, kBase).accepted);
+    muxFrame(d, 0, 1, 2, 3);
+    d[7] = kUserExtraMagic;  // 識別子違い
+    TEST_ASSERT_FALSE(decodeFrame(0x20E, d, 8, kBase).accepted);
+    d[7] = kUserMuxMagic;
+    TEST_ASSERT_FALSE(decodeFrame(0x20E, d, 7, kBase).accepted);  // DLC 不足
+    TEST_ASSERT_FALSE(decodeFrame(0x20F, d, 8, kBase).accepted);  // 範囲の 1 つ上
+}
+
+// SWR-108: WBO DiagData の内部抵抗とヒータ出力
+void test_UT29_wbo_diag_esr_and_heater() {
+    uint8_t d[8] = {0x2C, 0x01, 0x20, 0x03, 0x40, 0x02, 0xFF, 0x00};  // Esr 300 / Status 2 / Heater 255
+    const DecodeResult r = decodeWboFrame(0x191, d, 8);
+    float v              = 0.0f;
+    TEST_ASSERT_TRUE(find(r, SignalId::WboEsr, v));
+    TEST_ASSERT_EQUAL_FLOAT(300.0f, v);
+    TEST_ASSERT_TRUE(find(r, SignalId::WboHeaterPct, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 100.0f, v);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_UT29_user_mux_values);
+    RUN_TEST(test_UT29_user_mux_no_value_and_rejects);
+    RUN_TEST(test_UT29_wbo_diag_esr_and_heater);
     RUN_TEST(test_UT01_base_id_offset);
     RUN_TEST(test_UT01_out_of_range_id_rejected);
     RUN_TEST(test_UT01_extended_id_uses_same_arithmetic);
