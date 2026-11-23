@@ -1,9 +1,12 @@
--- Fuel economy gauge + extra data for the add-on meter (M5Dial)
+-- Fuel economy gauge + extra data for the add-on meters
+-- (2.1" LCD meter and M5Dial; one script serves both on the same CAN bus).
 -- Paste into rusEFI Console > Lua Scripting.
 -- Comments are ASCII only: the Console showed Japanese comments as "????".
 --
 -- The first half is the original fuel economy script (Lua gauges 1-3 unchanged).
 -- The second half sends values the ECU does not broadcast by itself.
+-- A meter ignores frames it does not know, so sending all of them is safe
+-- even when only one of the meters is fitted.
 --
 -- Frame 1: ID = verboseCanBaseAddress + 12 (0x20C by default)
 --   byte0-1 : instant fuel economy, 0.1 km/L per bit, low byte first
@@ -24,6 +27,7 @@ local numCylinders = 4
 local updateRateHz = 10
 local canBus = 1          -- CAN bus the meter is on (1 or 2)
 local canId = 0x200 + 12  -- change 0x200 if verboseCanBaseAddress is not the default
+local sendDialPages = true  -- false: skip frame 3 (only needed by the M5Dial pages)
 
 -- Internal state
 local totalFuelUsedL = 0
@@ -219,5 +223,7 @@ function onTick()
         timRaw % 256, math.floor(timRaw / 256), 0, 0, 0, 0, 0, 0xC2
     })
 
-    sendMux(fuelFlowLh)
+    if sendDialPages then
+        sendMux(fuelFlowLh)
+    end
 end
