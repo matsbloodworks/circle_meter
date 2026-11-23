@@ -428,7 +428,18 @@ void loop() {
         lv_mem_monitor(&mon);
         const uint32_t perFrameUs = s.frames ? (s.renderUs + s.flushUs) / s.frames : 0;
 
-        // fps テキスト表示は削除（M面のみ表示のため不要）
+        char diag[24];
+        const unsigned fps = (s.frames > 99) ? 99u : static_cast<unsigned>(s.frames);
+        const unsigned ms  = (perFrameUs / 1000 > 99) ? 99u : static_cast<unsigned>(perFrameUs / 1000);
+#ifdef CM_ENABLE_CAN_SIM
+        snprintf(diag, sizeof(diag), "%u fps  %u ms", fps, ms);
+#else
+        (void)ms;
+        const unsigned canFps =
+            static_cast<unsigned>(g_can.stats().framesPerSec > 9999 ? 9999 : g_can.stats().framesPerSec);
+        snprintf(diag, sizeof(diag), "%u fps  %u f/s", fps, canFps);
+#endif
+        g_active->setDiagText(diag);
 
         Serial.printf(
             "fps=%2u | per frame: render=%5u us flush=%5u us px=%6u (%u flush) | lvgl heap used=%u%% (max %u "
