@@ -28,6 +28,7 @@ flowchart LR
 | 5 | [05_customize.md](05_customize.md) | 色・警告温度・表示の種類などを変える | 10 分〜 |
 | 6 | [06_logo.md](06_logo.md) | 起動時のロゴを自分の画像にする | 10 分 |
 | 7 | [07_update.md](07_update.md) | 作者が更新したら最新版を取り込む | 10 分 |
+| — | [09_m5dial_pages.md](09_m5dial_pages.md) | M5Dial で ECU の計算結果（補正量・目標値など）を見る。ページと自動表示の説明 | — |
 
 困ったときは [08_troubleshooting.md](08_troubleshooting.md)、言葉が分からないときは [glossary.md](glossary.md) を見てください。
 

@@ -5,7 +5,7 @@
 | 文書ID | `DOC-50` |
 | プロセス | SYS.2/SYS.3/SWE.1/SWE.2 の双方向トレーサビリティ |
 | 版 | 0.1 (Draft) |
-| 最終更新 | 2026-11-22 |
+| 最終更新 | 2026-11-23 |
 
 ---
 
@@ -30,6 +30,7 @@
 | `STK-04` / `STK-11` / `STK-14` 配布先での変更 | `SYS-01`,`SYS-02`,`SYS-14`,`SYS-20`,`SYS-21` | `SWR-67` | `SWD-14` ユーザー設定 | `UT-24` |
 | `CST-01` M5Dial も配布対象 | `SYS-03`,`SYS-22` | `SWR-68` | `SWD-15` M5Dial 版、`SWD-13`、`SWD-14` | `UT-25`,`IT-18` |
 | `CST-03` Link G4X の ECU | `SYS-63`,`SYS-64` | `SWR-103`,`SWR-104`,`SWR-105`,`SWR-106` | `lib/link_can/` LinkDecoder、`DOC-14`、`DistanceMeter` | `UT-26`,`UT-28`,`IT-19`,`IT-20` |
+| `CST-01` M5Dial で ECU の計算結果を見る | `SYS-65` | `SWR-107`-`SWR-110` | `rusefi_decoder`（UserMux）、`gauge_pages.h`、`AutoPager`、`meter_extra.lua` | `UT-29`,`UT-30`,`IT-21` |
 | `STK-15` USB 1 本で更新 | `SYS-54` | — | `DOC-40 §2.4` | `IT-11` |
 | `STK-16` 拡張可能な構造 | `SYS-60` | `SWR-60` | `SWD-07` IPage | レビュー（`DOC-41 §3.2`） |
 | — （開発効率） | `SYS-61`,`SYS-62` | `SWR-92`,`SWR-100`-`SWR-102` | `SWA-12` Diagnostics | `IT-12`,`IT-13` |
@@ -85,6 +86,8 @@
 | `UT-26` | `SWR-103`,`SWR-105` | `test/test_link_can/` |
 | `UT-27` | `SWR-100` | `test/test_signal_model/` |
 | `UT-28` | `SWR-106` | `test/test_signal_model/` |
+| `UT-29` | `SWR-107`,`SWR-108` | `test/test_rusefi_can/` |
+| `UT-30` | `SWR-109`,`SWR-110` | `test/test_signal_model/` |
 | `IT-01`-`IT-15` | `DOC-30 §3` 参照 | 実機手順 |
 | `QT-01`-`QT-11` | `DOC-30 §4` 参照 | 実機・実車手順 |
 
