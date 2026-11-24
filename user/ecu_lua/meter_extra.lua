@@ -94,10 +94,18 @@ local muxSlots = {
 }
 
 -- Read one candidate. pcall: some versions raise an error for unknown names.
+-- The rusEFI Lua lacks parts of the base library (no ipairs), so pcall and
+-- type are only used when present.
 local function tryOutput(name)
-    local ok, v = pcall(getOutput, name)
-    if ok and type(v) == "number" then return v end
-    return nil
+    local ok, v = true, nil
+    if pcall ~= nil then
+        ok, v = pcall(getOutput, name)
+    else
+        v = getOutput(name)
+    end
+    if not ok or v == nil then return nil end
+    if type ~= nil and type(v) ~= "number" then return nil end
+    return v
 end
 
 -- Value of a slot, or nil. Remembers the name that worked.
@@ -106,7 +114,9 @@ local function readSlot(slot)
         return tryOutput(slot.found)
     end
     if slot.gaveUp then return nil end
-    for _, name in ipairs(slot.cand) do
+    -- numeric loop: the rusEFI Lua has no ipairs
+    for k = 1, #slot.cand do
+        local name = slot.cand[k]
         local v = tryOutput(name)
         if v ~= nil then
             slot.found = name
