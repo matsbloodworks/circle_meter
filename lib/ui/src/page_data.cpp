@@ -31,6 +31,8 @@ constexpr int kBaroLabelY  = 345;   // BARO ラベル（20px右15px上移動、5
 constexpr int kBaroY       = 375;   // BARO 値（15px上移動、5px下）
 
 constexpr int kEgtValueX   = 90;    // EGT値 X位置（右に20px）
+constexpr int kBaroWidth   = 145;   // BARO の幅（"101.3" = 4 桁 + 小数点）
+constexpr int kBaroValueX  = kEgtValueX + (85 - kBaroWidth) / 2;  // EGT と同じ中心に置く
 constexpr int kSpeedValueX = 90;    // SPD値 X位置（右に20px）
 
 constexpr int kRightLabelY = 75;    // 右側ラベル Y 開始（+25px下、5px下移動）
@@ -123,8 +125,9 @@ void PageData::onCreate(lv_obj_t* parent, const Config& cfg) {
     lv_label_set_text_static(baroLabel, "BARO");
 
     // BARO値（DSEG7 36px）
-    m_baroNum.create(m_root, &cm_font_dseg7_egt_spd, kEgtSpdWidth, kBaroY);
-    lv_obj_set_x(m_baroNum.obj(), kEgtValueX);
+    m_baroNum.create(m_root, &cm_font_dseg7_egt_spd, kBaroWidth, kBaroY);
+    lv_obj_set_x(m_baroNum.obj(), kBaroValueX);
+    m_baroNum.setCellScale('.', 0.6f);  // 小数点を見やすく
     lv_obj_set_style_text_align(m_baroNum.obj(), LV_TEXT_ALIGN_CENTER, 0);
 
     // === 右側：2列x5行 ===
@@ -357,7 +360,7 @@ void PageData::onUpdate(const Snapshot& snap, const Config& cfg) {
 
     // BARO表示（DSEG7 36px）500ms ごと更新
     if (update500ms) {
-        formatOr(m_baroBuf, sizeof(m_baroBuf), v.hasBaro, "%.0f", v.baroKpa);
+        formatOr(m_baroBuf, sizeof(m_baroBuf), v.hasBaro, "%.1f", v.baroKpa);
         m_baroNum.setText(m_baroBuf, color::kText);
     }
 

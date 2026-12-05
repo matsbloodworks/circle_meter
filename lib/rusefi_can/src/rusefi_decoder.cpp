@@ -60,10 +60,19 @@ void decodeFueling3(DecodeResult& r, const uint8_t* d) {
     push(r, SignalId::Lambda2, static_cast<float>(le16(d, 2)) * kLambdaScale);
 }
 
+/// rusEFI は EGT÷5 の端数を切り捨てて送るので、受け取った値は実温度より 0〜5 degC 低い。
+/// 5 degC の区間の中央（+2.5 degC）を返して平均のずれを無くす。0（未構成）と 255（上限）はそのまま。
+float egtFromRaw(uint8_t raw) {
+    if (raw == 0 || raw == 255) {
+        return static_cast<float>(raw) * kEgtScaleC;
+    }
+    return static_cast<float>(raw) * kEgtScaleC + kEgtScaleC * 0.5f;
+}
+
 void decodeEgts(DecodeResult& r, const uint8_t* d) {
     // rusEFI 本体が送るのは Egt1/Egt2 のみ。Egt3-8 は常に 0 のため読まない。
-    push(r, SignalId::Egt1, static_cast<float>(d[0]) * kEgtScaleC);
-    push(r, SignalId::Egt2, static_cast<float>(d[1]) * kEgtScaleC);
+    push(r, SignalId::Egt1, egtFromRaw(d[0]));
+    push(r, SignalId::Egt2, egtFromRaw(d[1]));
 }
 
 /// BASE+12: ECU の Lua が送る追加データ。識別子が違えば何も取り出さない（呼び出し側で判定済み）

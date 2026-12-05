@@ -143,7 +143,7 @@ void test_UT01_extended_id_uses_same_arithmetic() {
     TEST_ASSERT_TRUE(r.accepted);
     float egt = 0.0f;
     TEST_ASSERT_TRUE(find(r, SignalId::Egt1, egt));
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 845.0f, egt);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 847.5f, egt);  // 区間の中央
 }
 
 // ---------------------------------------------------------------- UT-02
@@ -198,9 +198,9 @@ void test_UT03_egt_decode() {
     float egt      = 0.0f;
     DecodeResult r = decodeFrame(0x209, d, 8, kBase);
     TEST_ASSERT_TRUE(find(r, SignalId::Egt1, egt));
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 845.0f, egt);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 847.5f, egt);  // 区間の中央
     TEST_ASSERT_TRUE(find(r, SignalId::Egt2, egt));
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 500.0f, egt);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 502.5f, egt);
 
     d[0] = 0xFF;  // 上限 255 * 5 = 1275
     TEST_ASSERT_TRUE(find(decodeFrame(0x209, d, 8, kBase), SignalId::Egt1, egt));
