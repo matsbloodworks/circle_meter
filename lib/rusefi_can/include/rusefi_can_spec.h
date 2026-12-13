@@ -80,6 +80,11 @@ constexpr float kFuelLevelScale   = 0.5f;          // uint8
 constexpr uint8_t kFuelingOffPulse = 4;
 constexpr float kInjPulseScaleMs   = 1.0f / 300.0f;
 constexpr float kTempOffsetC      = -40.0f;        // uint8 の温度はすべて -40 オフセット
+// BASE+2 PedalAndTps の tps1: byte2-3、int16 LE、0.01 %（rusEFI の scaled_percent）。
+// センサが無い・故障のときは -1 % を送る（Sensor::get(...).value_or(-1)）
+constexpr uint8_t kPedalTpsOffTps1 = 2;
+constexpr float kTpsScalePct       = 0.01f;
+constexpr float kTpsMinValidPct    = -0.5f;  // これより下は「無効」（-1 % の印）
 
 // ---------------------------------------------------------------- 妥当性判定
 // rusEFI は未構成センサに対して 0 を送る（Sensor::getOrZero）。

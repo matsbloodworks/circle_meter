@@ -121,7 +121,7 @@ public:
         v.hasBatt  = snap.get(SignalId::BattVolt, v.battVolt);
         v.hasPw    = snap.get(SignalId::InjPulseMs, v.pulseWidth);
         v.hasAdv   = snap.get(SignalId::IgnitionTiming, v.advanceDeg);
-        v.hasTps   = snap.get(SignalId::Tps, v.tpsPercent);  // rusEFI はまだ送らない（"--"）
+        v.hasTps   = snap.get(SignalId::Tps, v.tpsPercent);  // rusEFI: BASE+2 の tps1（無効なら "--"）
         v.hasBaro  = snap.get(SignalId::Baro, v.baroKpa);
 
         return v;

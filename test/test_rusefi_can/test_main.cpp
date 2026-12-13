@@ -120,6 +120,32 @@ void test_fueling_injector_pulse() {
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 3.0f, v);
 }
 
+// BASE+2 PedalAndTps: tps1（byte2-3、int16 LE、0.01 %）。-1 % は「無効」
+void test_pedal_tps_tps1() {
+    uint8_t d[8];
+    zero(d);
+    d[2] = 0x5C;  // 4700 -> 47.00 %
+    d[3] = 0x12;
+    float v = 0.0f;
+    DecodeResult r = decodeFrame(kBase + kOffPedalTps, d, 8, kBase);
+    TEST_ASSERT_TRUE(r.accepted);
+    TEST_ASSERT_TRUE(find(r, SignalId::Tps, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 47.0f, v);
+
+    // 全閉の 0 % はそのまま出す
+    d[2] = 0;
+    d[3] = 0;
+    TEST_ASSERT_TRUE(find(decodeFrame(kBase + kOffPedalTps, d, 8, kBase), SignalId::Tps, v));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, v);
+
+    // -1 %（センサ無し・故障）は出さない。受理はする
+    d[2] = 0x9C;  // -100
+    d[3] = 0xFF;
+    r = decodeFrame(kBase + kOffPedalTps, d, 8, kBase);
+    TEST_ASSERT_TRUE(r.accepted);
+    TEST_ASSERT_FALSE(find(r, SignalId::Tps, v));
+}
+
 // BASE+13: 噴射タイミング（int16 LE、0.1 deg。負の値がある）
 void test_user_extra2_injection_timing() {
     uint8_t d[8];
@@ -420,6 +446,7 @@ int main(int, char**) {
     RUN_TEST(test_user_extra_frame);
     RUN_TEST(test_fueling_injector_pulse);
     RUN_TEST(test_user_extra2_injection_timing);
+    RUN_TEST(test_pedal_tps_tps1);
     RUN_TEST(test_UT02_lambda_decode);
     RUN_TEST(test_UT02_lambda_is_little_endian);
     RUN_TEST(test_UT02_lambda_validity);

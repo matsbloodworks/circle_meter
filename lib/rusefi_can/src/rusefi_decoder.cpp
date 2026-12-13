@@ -31,6 +31,14 @@ void decodeSpeeds(DecodeResult& r, const uint8_t* d) {
     push(r, SignalId::VehicleSpeed, static_cast<float>(d[6]));
 }
 
+void decodePedalTps(DecodeResult& r, const uint8_t* d) {
+    // 無効（-1 %）は入れない。鮮度が上がらず画面は "--" になる（作った値を出さない: RSK-01）
+    const float tps = static_cast<float>(le16s(d, kPedalTpsOffTps1)) * kTpsScalePct;
+    if (tps >= kTpsMinValidPct) {
+        push(r, SignalId::Tps, tps < 0.0f ? 0.0f : tps);
+    }
+}
+
 void decodeSensors1(DecodeResult& r, const uint8_t* d) {
     push(r, SignalId::Map, static_cast<float>(le16(d, 0)) * kMapScaleKpa);
     push(r, SignalId::Clt, temp8(d[2]));
@@ -108,6 +116,9 @@ DecodeResult decodeFrame(uint32_t id, const uint8_t* data, uint8_t dlc, uint32_t
         case kOffSpeeds:
             decodeSpeeds(r, data);
             break;
+        case kOffPedalTps:
+            decodePedalTps(r, data);
+            break;
         case kOffSensors1:
             decodeSensors1(r, data);
             break;
@@ -136,7 +147,7 @@ DecodeResult decodeFrame(uint32_t id, const uint8_t* data, uint8_t dlc, uint32_t
             push(r, SignalId::InjTiming, static_cast<float>(le16s(data, 0)) * kInjTimingScaleDeg);
             break;
         default:
-            // 範囲内だが本機が使わないフレーム（PedalTps / Fueling / Cams / Knock / Status11）。
+            // 範囲内だが本機が使わないフレーム（Fueling2 / Cams / Knock / Status11）。
             // 「受理したが取り出す信号はない」として accepted=true, count=0 を返す。
             // これにより診断の unknownId カウンタが無用に増えない。
             break;
