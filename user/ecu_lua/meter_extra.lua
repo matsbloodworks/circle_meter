@@ -59,14 +59,18 @@ end
 -- if one of your values stays "--" on the meter.
 --
 -- kind "ratio": the ECU gives a factor (1.05); the meter wants +5.0 %.
+-- PCT100_NAMES: names that give 100 x factor (105 = +5 %). Gego is the bank 1
+-- STFT that Lua can read (array fields such as stftCorrection[0] are not
+-- reachable through getOutput).
 local NO_VALUE = 0x7FFF
+local PCT100_NAMES = {Gego = true}
 local GIVE_UP_TICKS = 50
 
 local muxSlots = {
     -- index 0: fuel used / flow are computed above; target lambda from the ECU
     {name = "TGT LAMBDA", scale = 0.0001, cand = {"targetLambda", "fuel_targetLambda"}},
     -- index 1
-    {name = "STFT", scale = 0.1, cand = {"fuelPidCorrection1", "fuelPidCorrection0", "stftCorrection"}},
+    {name = "STFT", scale = 0.1, cand = {"Gego", "fuelPidCorrection0", "fuelPidCorrection1", "stftCorrection"}},
     {name = "DFCO", scale = 1, cand = {"dfcoActive", "isDfcoActive", "m_isDfcoActive"}},
     {name = "IAT CORR", scale = 0.1, kind = "ratio",
      cand = {"running.intakeTemperatureCoefficient", "intakeTemperatureCoefficient", "iatCorrection"}},
@@ -74,15 +78,15 @@ local muxSlots = {
     {name = "CLT CORR", scale = 0.1, kind = "ratio",
      cand = {"running.coolantTemperatureCoefficient", "coolantTemperatureCoefficient", "cltCorrection"}},
     {name = "BARO CORR", scale = 0.1, kind = "ratio", cand = {"baroCorrection"}},
-    {name = "AE", scale = 0.01, cand = {"tpsAccelEnrich", "accelEnrichment"}},
+    {name = "AE", scale = 0.01, cand = {"tpsAccelFuel", "tpsAccelEnrich", "accelEnrichment"}},
     -- index 3
-    {name = "VE", scale = 0.1, cand = {"veValue", "VE"}},
+    {name = "VE", scale = 0.1, cand = {"currentVe", "veValue", "VE"}},
     {name = "BASE FUEL", scale = 0.01, cand = {"running.baseFuel", "baseFuel"}},
     {name = "LAG", scale = 0.01, cand = {"injectorLag", "m_deadtime"}},
     -- index 4
     {name = "BASE ADV", scale = 0.1, cand = {"baseIgnitionAdvance"}},
     {name = "CLT ADJ", scale = 0.1, cand = {"cltTimingCorrection"}},
-    {name = "KNOCK RET", scale = 0.1, cand = {"knockRetard"}},
+    {name = "KNOCK RET", scale = 0.1, cand = {"m_knockRetard", "knockRetard"}},
     -- index 5 (value C is reserved)
     {name = "IDLE TGT", scale = 1, cand = {"idleTargetRpm", "targetIdleRpm", "targetRpmByClt"}},
     {name = "IDLE ADV", scale = 0.1, cand = {"timingPidCorrection", "idleTimingCorrection"}},
@@ -92,6 +96,20 @@ local muxSlots = {
     {name = "IDLE AIR+", scale = 0.1, cand = {"iacByTpsTaper", "idleCrankingTaper"}},
     {name = "IAT ADJ", scale = 0.1, cand = {"timingIatCorrection"}},
 }
+
+-- Console messages wait here and are printed one per tick: the ECU drops
+-- lines when many are printed at once.
+local msgQueue = {}
+local msgHead = 1
+local msgTail = 0
+local function queueMsg(text)
+    msgTail = msgTail + 1
+    msgQueue[msgTail] = text
+end
+
+-- No real output is anywhere near this big. An unknown name returns a huge
+-- error code instead of nil, so such a value means "not this name".
+local MAX_PLAUSIBLE = 1000000
 
 -- Read one candidate. pcall: some versions raise an error for unknown names.
 -- The rusEFI Lua lacks parts of the base library (no ipairs), so pcall and
@@ -105,6 +123,7 @@ local function tryOutput(name)
     end
     if not ok or v == nil then return nil end
     if type ~= nil and type(v) ~= "number" then return nil end
+    if v ~= v or v > MAX_PLAUSIBLE or v < -MAX_PLAUSIBLE then return nil end  -- v ~= v: NaN
     return v
 end
 
@@ -120,14 +139,14 @@ local function readSlot(slot)
         local v = tryOutput(name)
         if v ~= nil then
             slot.found = name
-            print("meter: " .. slot.name .. " <- " .. name)
+            queueMsg("meter: " .. slot.name .. " <- " .. name)
             return v
         end
     end
     slot.tries = (slot.tries or 0) + 1
     if slot.tries >= GIVE_UP_TICKS then
         slot.gaveUp = true
-        print("meter: " .. slot.name .. " not found (shown as --)")
+        queueMsg("meter: " .. slot.name .. " not found (shown as --)")
     end
     return nil
 end
@@ -137,6 +156,7 @@ local function slotValue(i)
     local v = readSlot(slot)
     if v == nil then return nil, slot.scale end
     if slot.kind == "ratio" then v = (v - 1) * 100 end
+    if PCT100_NAMES[slot.found] then v = v - 100 end
     return v, slot.scale
 end
 
@@ -235,5 +255,11 @@ function onTick()
 
     if sendDialPages then
         sendMux(fuelFlowLh)
+    end
+
+    if msgQueue[msgHead] ~= nil then
+        print(msgQueue[msgHead])
+        msgQueue[msgHead] = nil
+        msgHead = msgHead + 1
     end
 end
