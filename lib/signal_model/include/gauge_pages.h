@@ -87,9 +87,9 @@ inline constexpr GaugePage kGaugePages[] = {
     {"IGN CALC",
      4,
      {{SignalId::BaseIgnAdv, "BASE", "deg", 1},
-      {SignalId::IgnitionTiming, "ADV", "deg", 1},
       {SignalId::CltIgnAdj, "CLT", "deg", 1},
-      {SignalId::KnockRetard, "KNOCK", "deg", 1}}},
+      {SignalId::IatIgnAdj, "IAT", "deg", 1},
+      {SignalId::IgnitionTiming, "ADV", "deg", 1}}},
     {"IDLE CTRL",
      4,
      {{SignalId::IdleTargetRpm, "TGT", "rpm", 0},
@@ -114,7 +114,7 @@ inline constexpr GaugePage kGaugePages[] = {
      {{SignalId::Rpm, "SINCE", "s", 0, GaugeFormat::SinceStart},
       {SignalId::AfterStartCorr, "ASE", "%", 1},
       {SignalId::CltFuelCorr, "CLT", "%", 1},
-      {SignalId::IdleAirAdd, "IDLE+", "%", 1}}},
+      {SignalId::IdlePosition, "ISCV", "%", 1}}},
 };
 static_assert(sizeof(kGaugePages) / sizeof(kGaugePages[0]) == kPageCount, "kGaugePages は PageId の数と同じ");
 

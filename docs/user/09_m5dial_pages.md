@@ -19,7 +19,7 @@ LCD-2.1 と M5Dial を両方付ける場合に、M5Dial を「ECU が計算し�
 | 2 | CLOSED LOOP（空燃比のフィードバック） | TGT: 目標 AFR | ACT: 実測 AFR | STFT: 短期補正 % | DFCO: 減速燃料カット中か |
 | 3 | CORR（環境補正） | IAT: 吸気温補正 % | CLT: 水温補正 % | BARO: 大気圧補正 % | AE: 加速増量 ms |
 | 4 | FUEL CALC（燃料の計算） | VE % | BASE: 基本燃料量 mg | LAG: 無効噴射時間 ms | PW: 最終パルス幅 ms |
-| 5 | IGN CALC（点火の計算） | BASE: 基本点火時期 | ADV: 最終点火時期 | CLT: 水温補正 | KNOCK: ノックリタード |
+| 5 | IGN CALC（点火の計算） | BASE: マップから引いた点火時期 | CLT: 水温による補正 | IAT: 吸気温度による遅角 | ADV: 補正後の最終的な点火時期 |
 | 6 | IDLE CTRL（アイドル制御） | TGT: 目標回転 | RPM: 回転数 | ISCV: 開度 % | IDLE: 点火での回転制御 |
 | 7 | WBO（空燃比センサの状態） | STATUS: 状態 | TEMP: センサ温度 | ESR: 内部抵抗 | HEATER: ヒータ出力 % |
 | 8 | λ ページ | 元からある空燃比のリング表示 | | | |
@@ -42,7 +42,7 @@ START と HEAT のページは次の内容です。
 
 | 見出し | 左上 | 右上 | 左下 | 右下 |
 |---|---|---|---|---|
-| START | SINCE: 始動からの秒数 | ASE: 始動後増量 % | CLT: 水温補正 % | IDLE+: アイドル空気の上乗せ % |
+| START | SINCE: 始動からの秒数 | ASE: 始動後増量 % | CLT: 水温補正 % | ISCV: アイドルバルブの開度 % |
 | HEAT | IAT: 吸気温 | FAN: ファン | BATT: 電圧 | IAT ADJ: 点火の吸気温補正 |
 
 - 自動で出たページが消えると、その前に見ていたページへ戻ります。

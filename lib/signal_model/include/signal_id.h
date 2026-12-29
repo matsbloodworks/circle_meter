@@ -65,7 +65,7 @@ enum class SignalId : uint8_t {
     IdleTargetRpm,   ///< 目標アイドル回転 [rpm]
     IdleIgnAdj,      ///< アイドルの点火補正 [deg]
     AfterStartCorr,  ///< 始動後増量 [%]
-    IdleAirAdd,      ///< 始動後のアイドル空気の上乗せ [%]
+    IdleAirAdd,      ///< アクセルを戻したときのアイドル空気の上乗せ（iacByTpsTaper）[%]。画面には出していない
     IatIgnAdj,       ///< 点火の吸気温補正 [deg]
     // SWR-108: WBO DiagData の追加値（DOC-13 §3.10）
     WboEsr,          ///< センサ内部抵抗 [ohm]

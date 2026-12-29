@@ -1455,6 +1455,12 @@ void test_UT30_gauge_value_formats() {
     TEST_ASSERT_EQUAL_STRING("ON", buf);
 
     // SINCE は回転中だけ
+    // IGN CALC は「マップ値 → 補正 → 最終値」の順に並べる
+    const GaugePage& ign = gaugePage(PageId::IgnCalc);
+    TEST_ASSERT_TRUE(ign.items[0].id == SignalId::BaseIgnAdv);
+    TEST_ASSERT_TRUE(ign.items[1].id == SignalId::CltIgnAdj);
+    TEST_ASSERT_TRUE(ign.items[2].id == SignalId::IatIgnAdj);
+    TEST_ASSERT_TRUE(ign.items[3].id == SignalId::IgnitionTiming);
     const GaugeItem& since = gaugePage(PageId::Start).items[0];
     v                      = formatGaugeValue(buf, sizeof(buf), s, since, ctx);
     TEST_ASSERT_FALSE(v.has);
@@ -1462,6 +1468,8 @@ void test_UT30_gauge_value_formats() {
     ctx.sinceStartS = 42;
     formatGaugeValue(buf, sizeof(buf), s, since, ctx);
     TEST_ASSERT_EQUAL_STRING("42", buf);
+    // START の空気量は、始動後に下がっていくバルブ開度そのものを出す
+    TEST_ASSERT_TRUE(gaugePage(PageId::Start).items[3].id == SignalId::IdlePosition);
 }
 
 int main(int, char**) {

@@ -5,7 +5,7 @@
 | 文書ID | `DOC-23` |
 | プロセス | SWE.2（ユーザインタフェース設計） |
 | 版 | 0.1 (Draft) |
-| 最終更新 | 2026-11-23 |
+| 最終更新 | 2026-12-29 |
 
 ---
 
@@ -334,7 +334,7 @@ DSEG7 に `+` の字形が無いので、補正 % の増量側は符号なしで
 | 2 | `CLOSED LOOP` | TGT（目標 AFR。λ 表示のときは λ） | ACT（実測。WBO） | STFT（%） | DFCO（`ON` / `OFF`） |
 | 3 | `CORR` | IAT（%） | CLT（%） | BARO（%） | AE（ms） |
 | 4 | `FUEL CALC` | VE（%） | BASE（mg） | LAG（ms） | PW（ms） |
-| 5 | `IGN CALC` | BASE（deg） | ADV（deg） | CLT（deg） | KNOCK（deg） |
+| 5 | `IGN CALC` | BASE（deg） | CLT（deg） | IAT（deg） | ADV（deg） |
 | 6 | `IDLE CTRL` | TGT（rpm） | RPM（rpm） | ISCV（%） | IDLE（deg） |
 | (7) | `HEAT` | **一度自動で出たあとだけ巡回に入る**（電源を切るまで） | | | |
 | 7 | `WBO` | STATUS（`PRE` / `WARM` / `OK` / `NOHEAT` / `HOT` / `COLD`） | TEMP（C） | ESR（ohm） | HEATER（%） |
@@ -344,7 +344,7 @@ DSEG7 に `+` の字形が無いので、補正 % の増量側は符号なしで
 
 | 見出し | 左上 | 右上 | 左下 | 右下 |
 |---|---|---|---|---|
-| `START` | SINCE（始動からの s） | ASE（始動後増量 %） | CLT（水温補正 %） | IDLE+（アイドル空気の上乗せ %） |
+| `START` | SINCE（始動からの s） | ASE（始動後増量 %） | CLT（水温補正 %） | ISCV（アイドルバルブの開度 %） |
 | `HEAT` | IAT（C） | FAN（`ON` / `OFF`） | BATT（V） | IAT ADJ（点火の吸気温補正 deg） |
 
 - 起動時は 1 ページ目（`FUEL USE`）。下端の点は**いま巡回に入っているページの数**だけ出す。自動表示でだけ出るページ（`START`、解禁前の `HEAT`）を出している間は点を出さない。
