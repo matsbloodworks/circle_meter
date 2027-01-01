@@ -429,7 +429,7 @@ void drawGaugePage(const Snapshot& snap, const GaugePage& page, uint32_t nowMs) 
     d.setFont(titleFont);
     d.setTextSize(1);
     d.setTextDatum(middle_center);
-    d.setTextColor(c565(color::kTextSub), bg);
+    d.setTextColor(c565(color::kPageTitle), bg);
     d.drawString(page.title, kCx, 26);
 
     // 画面を縦横 4 分割（2 x 2）にして、1 マスに 1 項目を出す。
@@ -464,7 +464,7 @@ void drawGaugePage(const Snapshot& snap, const GaugePage& page, uint32_t nowMs) 
         d.setTextDatum(middle_center);
         d.setFont(labelFont);
         d.setTextSize(1);
-        d.setTextColor(c565(color::kTextSub), bg);
+        d.setTextColor(c565(color::kDialSmall), bg);  // LCD-2.1 の項目名と同じ色（USER_COLOR_DIAL_SMALL）
         d.drawString(item.label, x, y + kLabelDy);
         d.drawString(gaugeUnit(item, ctx), x, y + kUnitDy);
 
@@ -506,6 +506,7 @@ void drawMainScreen(const DisplayValues& v) {
     d.setTextDatum(middle_center);
     d.setTextColor(c565(color::kTextSub), c565(color::kBg));
     d.drawString(freshnessLabel(v.lambdaFr), kCx, kLabelY - 18);
+    d.setTextColor(c565(color::kDialSmall), c565(color::kBg));
     d.drawString(g_cfg.showAfr ? "AFR" : "LAMBDA", kCx, kLabelY);
 
     // 主数値（λ / AFR）。Lost では "--"（古い値を出さない。RSK-01）

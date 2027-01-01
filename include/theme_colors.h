@@ -111,6 +111,11 @@ constexpr uint32_t kDialSmall = USER_COLOR_DIAL_SMALL;
 #else
 constexpr uint32_t kDialSmall = 0x8C8C8C;  ///< 銘板「AIR FUEL RATIO」
 #endif
+#ifdef USER_COLOR_PAGE_TITLE
+constexpr uint32_t kPageTitle = USER_COLOR_PAGE_TITLE;
+#else
+constexpr uint32_t kPageTitle = kTextSub;  ///< M5Dial の数値ページの見出し
+#endif
 constexpr uint32_t kDialEgtLabel = 0x828282;  ///< 盤面の「EGT」
 constexpr uint32_t kDialDiag     = 0x6A6A6A;  ///< 指針式 A の診断文字列
 }  // namespace color

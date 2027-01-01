@@ -1,6 +1,8 @@
 // SWR-109 / SWR-110 実装（DOC-23 §8.4）
 #include "auto_pager.h"
 
+#include "lambda_sensor_state.h"
+
 namespace cm {
 namespace {
 
@@ -24,7 +26,7 @@ AutoPagerInput autoPagerInputFrom(const Snapshot& snap) {
     float flags = 0.0f;
     in.fanOn    = snap.get(SignalId::StatusFlags, flags) && (static_cast<uint32_t>(flags) & status_bit::kFan1);
     float status    = 0.0f;
-    in.hasWboStatus = snap.get(SignalId::WboStatus, status);
+    in.hasWboStatus = effectiveWboStatus(snap, status);
     in.wboStatus    = static_cast<uint8_t>(status + 0.5f);
     // WboLambda は Valid のときだけ更新される。Fresh でなければ λ は無効とみなす
     in.lambdaValid = snap.freshnessOf(SignalId::WboLambda) == Freshness::Fresh;

@@ -894,6 +894,32 @@ void test_UT23_wbo_states_with_temperature() {
     }
 }
 
+void test_UT23_old_wbo_firmware_status_zero() {
+    // 古い WBO ファームは正常な間ずっと 0 を送る
+    const struct {
+        float valid, heaterPct, tempC, expect;
+    } cases[] = {{1.0f, 44.0f, 780.0f, 2.0f},   // λ 有効
+                 {0.0f, 44.0f, 780.0f, 2.0f},   // 温まっているのに λ が無効
+                 {0.0f, 60.0f, 400.0f, 1.0f},   // 加熱中
+                 {0.0f, 3.0f, 30.0f, 0.0f},     // 本当の Preheat
+                 {0.0f, 0.0f, 720.0f, 0.0f}};   // エンジン停止直後（ヒータ停止）
+    for (const auto& c : cases) {
+        SignalStore store;
+        store.update(SignalId::WboStatus, 0.0f, 1000);
+        store.update(SignalId::WboValid, c.valid, 1000);
+        store.update(SignalId::WboHeaterPct, c.heaterPct, 1000);
+        store.update(SignalId::WboTempC, c.tempC, 1000);
+        float s = -1.0f;
+        TEST_ASSERT_TRUE(effectiveWboStatus(store.snapshot(1000), s));
+        TEST_ASSERT_EQUAL_FLOAT(c.expect, s);
+        TEST_ASSERT_EQUAL(static_cast<int>(c.expect),
+                          static_cast<int>(autoPagerInputFrom(store.snapshot(1000)).wboStatus));
+    }
+    SignalStore none;
+    float s = 0.0f;
+    TEST_ASSERT_FALSE(effectiveWboStatus(none.snapshot(1000), s));
+}
+
 void test_UT23_ecu_lambda_is_not_used() {
     // ECU の 0x207 の λ が有効でも、WBO が無効なら表示しない（DEC-11: 取得元を 1 つにする）
     SignalStore store;
@@ -1530,6 +1556,7 @@ int main(int, char**) {
     RUN_TEST(test_UT23_no_wbo_frames);
     RUN_TEST(test_UT23_valid_lambda_is_ok);
     RUN_TEST(test_UT23_wbo_states_with_temperature);
+    RUN_TEST(test_UT23_old_wbo_firmware_status_zero);
     RUN_TEST(test_UT23_ecu_lambda_is_not_used);
     RUN_TEST(test_UT23_invalid_lambda_hides_value_immediately);
     RUN_TEST(test_UT24_nothing_set_keeps_defaults);

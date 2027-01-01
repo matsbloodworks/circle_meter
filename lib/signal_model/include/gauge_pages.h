@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "lambda_sensor_state.h"
 #include "signal_store.h"
 
 namespace cm {
@@ -158,7 +159,8 @@ inline GaugeValue formatGaugeValue(char* buf, size_t size, const Snapshot& snap,
         return r;
     }
     float v = 0.0f;
-    if (!snap.get(item.id, v)) {
+    const bool has = (item.format == GaugeFormat::WboStatus) ? effectiveWboStatus(snap, v) : snap.get(item.id, v);
+    if (!has) {
         snprintf(buf, size, "--");
         return r;
     }

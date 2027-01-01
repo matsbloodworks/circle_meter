@@ -30,6 +30,30 @@ struct LambdaSensorInfo {
     float tempC             = 0.0f;
 };
 
+/// WBO の状態。無ければ false。
+/// 2025-07 より前の WBO ファームは、正常な間ずっと 0（故障なし）を送る。新しいファームの 0 は Preheat なので、
+/// 0 のときはヒータの出力・温度・λ の有効から、加熱中（1）か動作中（2）かを補う。
+/// Preheat のヒータは 2 V まで（12 V なら約 3 %）、加熱は 7 V から（約 25 % 以上）なので 10 % で分けられる。
+inline bool effectiveWboStatus(const Snapshot& snap, float& status) {
+    constexpr float kHeatingMinPct = 10.0f;
+    constexpr float kRunningMinC   = 700.0f;
+    if (!snap.get(SignalId::WboStatus, status)) {
+        return false;
+    }
+    if (status >= 0.5f) {
+        return true;
+    }
+    float valid = 0.0f;
+    float heaterPct = 0.0f;
+    float tempC = 0.0f;
+    if (snap.get(SignalId::WboValid, valid) && valid > 0.5f) {
+        status = 2.0f;
+    } else if (snap.get(SignalId::WboHeaterPct, heaterPct) && heaterPct >= kHeatingMinPct) {
+        status = (snap.get(SignalId::WboTempC, tempC) && tempC >= kRunningMinC) ? 2.0f : 1.0f;
+    }
+    return true;
+}
+
 /// SWR-29 の優先順位で判定する（UT-23）。
 inline LambdaSensorInfo classifyLambdaSensor(const Snapshot& snap) {
     LambdaSensorInfo info;
@@ -57,7 +81,7 @@ inline LambdaSensorInfo classifyLambdaSensor(const Snapshot& snap) {
         info.tempC   = temp;
     }
     float status = 0.0f;
-    if (!snap.get(SignalId::WboStatus, status)) {
+    if (!effectiveWboStatus(snap, status)) {
         info.state = LambdaSensorState::Check;  // (4) DiagData だけが届かない
         return info;
     }
