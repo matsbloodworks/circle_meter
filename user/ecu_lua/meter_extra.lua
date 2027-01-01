@@ -17,6 +17,10 @@
 --   byte7   : marker 0xC1 (the meter ignores frames without it)
 -- Frame 2: ID = verboseCanBaseAddress + 13 (0x20D by default)
 --   byte0-1 : injection timing, 0.1 deg per bit, signed, low byte first
+--   byte2   : knock count, low 8 bits (the meter shows KNOCK when it changes)
+--   byte3   : knock retard, 0.1 deg per bit
+--   byte4   : bit0 = byte2 valid, bit1 = byte3 valid, bit2 = byte5 valid
+--   byte5   : oil temperature, 1 deg C per bit, value + 40
 --   byte7   : marker 0xC2
 -- Frame 3: ID = verboseCanBaseAddress + 14 (0x20E by default), see below.
 -- Must match lib/rusefi_can/include/rusefi_can_spec.h on the meter side.
@@ -27,6 +31,9 @@ local numCylinders = 4
 local updateRateHz = 10
 local canBus = 1          -- CAN bus the meter is on (1 or 2)
 local canId = 0x200 + 12  -- change 0x200 if verboseCanBaseAddress is not the default
+-- Oil temperature sensors that output a voltage (Toyota 89448-33010) are read as an
+-- Aux Linear sensor, which the ECU does not broadcast. Set nil if not used.
+local oilTempSensorName = "AuxLinear1"
 local sendDialPages = true  -- false: skip frame 3 (only needed by the M5Dial pages)
 
 -- Internal state
@@ -160,6 +167,14 @@ local function slotValue(i)
     return v, slot.scale
 end
 
+-- Knock values for frame 2 (same name search as the slots above)
+local knockCountSlot = {name = "KNOCK CNT", scale = 1, cand = {"knockCount", "m_knockCount"}}
+local knockRetardSlot = {name = "KNOCK RET", scale = 0.1, cand = {"m_knockRetard", "knockRetard"}}
+local function readKnock(slot)
+    local v = readSlot(slot)
+    return v
+end
+
 -- int16 as two bytes; nil -> NO_VALUE
 local function s16(value, scale)
     local raw = NO_VALUE
@@ -230,6 +245,8 @@ function onTick()
     local baroKpa = getSensor("BarometricPressure") or 0
     local dwellMs = getOutput("sparkDwell") or 0
     local injTimingDeg = getOutput("injectionOffset") or 0
+    local knockCount = readKnock(knockCountSlot)
+    local knockRetard = readKnock(knockRetardSlot)
 
     -- Fuel economy is capped at 99.9 km/L (same as the fuel-cut display)
     local instRaw = toRaw(math.min(instantKml, 99.9), 0.1, 999)
@@ -249,8 +266,28 @@ function onTick()
     if timRaw < -32768 then timRaw = -32768 end
     if timRaw > 32767 then timRaw = 32767 end
     if timRaw < 0 then timRaw = timRaw + 65536 end
+    local extraFlags = 0
+    local knockCountRaw = 0
+    local knockRetardRaw = 0
+    if knockCount ~= nil then
+        extraFlags = extraFlags + 1
+        knockCountRaw = math.floor(knockCount) % 256
+    end
+    if knockRetard ~= nil then
+        extraFlags = extraFlags + 2
+        knockRetardRaw = toRaw(knockRetard, 0.1, 255)
+    end
+    -- getSensor returns nil while the sensor is not valid: the meter then shows "--"
+    local oilTempRaw = 0
+    local oilTempC = nil
+    if oilTempSensorName ~= nil then oilTempC = getSensor(oilTempSensorName) end
+    if oilTempC ~= nil then
+        extraFlags = extraFlags + 4
+        oilTempRaw = toRaw(oilTempC + 40, 1, 255)
+    end
     txCan(canBus, canId + 1, 0, {
-        timRaw % 256, math.floor(timRaw / 256), 0, 0, 0, 0, 0, 0xC2
+        timRaw % 256, math.floor(timRaw / 256),
+        knockCountRaw, knockRetardRaw, extraFlags, oilTempRaw, 0, 0xC2
     })
 
     if sendDialPages then
